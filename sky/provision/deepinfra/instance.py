@@ -115,9 +115,24 @@ def run_instances(region: str, cluster_name: str, cluster_name_on_cloud: str,
         if head_instance_id is None:
             head_instance_id = instance_id
 
-    # Wait until all instances are running and have an external IP / SSH port.
+    # Wait until all instances are running and have an external IP / SSH port,
+    # OR surface a clear error if any of them transitioned to ``failed``.
     while True:
-        running = _filter_instances(cluster_name_on_cloud, [_RUNNING_STATUS])
+        all_instances = _filter_instances(cluster_name_on_cloud, None)
+        failed = [(i, inst) for i, inst in all_instances.items()
+                  if inst['status'] in _TERMINAL_STATUSES]
+        if failed:
+            reasons = ', '.join(
+                f'{i}: {inst.get("fail_reason") or inst["status"]}'
+                for i, inst in failed)
+            raise RuntimeError(
+                f'DeepInfra container(s) failed before becoming ready: '
+                f'{reasons}')
+        running = {
+            i: inst
+            for i, inst in all_instances.items()
+            if inst['status'] == _RUNNING_STATUS
+        }
         ready = sum(
             1 for inst in running.values()
             if inst.get('external_ip') and inst.get('ssh_port') is not None)
@@ -231,7 +246,10 @@ def query_instances(
         status = _STATUS_MAP.get(inst['status'])
         if non_terminated_only and status is None:
             continue
-        statuses[inst_id] = (status, None)
+        # Propagate the DeepInfra fail_reason (e.g. "out of capacity") so the
+        # operator sees the real reason behind a STOPPED status.
+        reason = inst.get('fail_reason') if inst['status'] == 'failed' else None
+        statuses[inst_id] = (status, reason)
     return statuses
 
 

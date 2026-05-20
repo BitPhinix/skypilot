@@ -96,6 +96,8 @@ def launch(
     resp = deepinfra.rest_request('POST', '/containers', json=body)
     container_id = _extract_id(resp)
     if container_id is None:
+        # The container was likely created but we can't track it; surface the
+        # raw response so the operator can clean it up by hand.
         raise RuntimeError(
             f'DeepInfra container creation returned no id: {resp!r}')
     return container_id
@@ -119,24 +121,34 @@ def get_ssh_ports(cluster_name: str) -> List[int]:
 
 
 def _extract_id(resp: Any) -> Optional[str]:
+    """Pulls the container id out of a POST response.
+
+    DeepInfra returns ``{"container_id": "container-..."}`` on success; some
+    other shapes (``id`` at the top level, ``container.id`` nested) are
+    tolerated to stay robust against undocumented schema drift.
+    """
     if resp is None:
         return None
     if isinstance(resp, dict):
-        if 'id' in resp:
-            return str(resp['id'])
+        for key in ('container_id', 'id'):
+            if key in resp and resp[key]:
+                return str(resp[key])
         container = resp.get('container')
-        if isinstance(container, dict) and 'id' in container:
-            return str(container['id'])
+        if isinstance(container, dict):
+            for key in ('id', 'container_id'):
+                if key in container and container[key]:
+                    return str(container[key])
     return None
 
 
 def _normalize(container: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Normalizes a DeepInfra container record into the shape we use.
 
-    The DeepInfra docs list six lifecycle states (``creating``, ``starting``,
-    ``running``, ``shutting_down``, ``failed``, ``deleted``) but do not fully
-    document the response schema. We tolerate a few shapes for the SSH
-    connection fields so we don't break if the API picks a different name.
+    The OpenAPI spec at https://api.deepinfra.com/openapi.json defines
+    ``ContainerRentalOut`` with fields ``id`` / ``name`` / ``state`` /
+    ``ip`` / ``fail_reason`` (plus timestamps and pricing). SSH always
+    lands on port 22. We tolerate alternate field names for ``id``/``ip``
+    in case the schema drifts.
     """
     if not container:
         return None
@@ -144,19 +156,19 @@ def _normalize(container: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if container_id is None:
         return None
 
-    status = (container.get('status') or
-              container.get('state') or '').lower() or 'unknown'
+    state = (container.get('state') or container.get('status') or
+             '').lower() or 'unknown'
 
-    external_ip = (container.get('public_ip') or container.get('ip') or
-                   container.get('host') or container.get('external_ip'))
-    ssh_port = (container.get('ssh_port') or container.get('port') or 22)
+    external_ip = (container.get('ip') or container.get('public_ip') or
+                   container.get('external_ip'))
 
     return {
         'id': str(container_id),
         'name': container.get('name'),
-        'status': status,
+        'status': state,
         'external_ip': external_ip,
         'internal_ip': external_ip,
-        'ssh_port': int(ssh_port) if ssh_port else None,
+        'ssh_port': 22 if external_ip else None,
+        'fail_reason': container.get('fail_reason'),
         'vcpu_count': container.get('vcpu_count') or container.get('vcpus'),
     }

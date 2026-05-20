@@ -195,9 +195,12 @@ class DeepInfra(clouds.Cloud):
         custom_resources = resources_utils.make_ray_custom_resources_str(
             acc_dict)
 
-        # The provision module supplies a default if image_id is None.
+        # DeepInfra's POST /v1/containers requires container_image to be one
+        # of the strings returned by GET /v1/containers/params (currently
+        # ``di-cont-ubuntu-torch:latest`` and ``di-cont-ubuntu-basic:latest``).
+        # Default to the torch image to match SkyPilot's "ML-ready" default.
         if resources.image_id is None:
-            image_id: Optional[str] = None
+            image_id: str = 'di-cont-ubuntu-torch:latest'
         elif resources.extract_docker_image() is not None:
             image_id = resources.extract_docker_image()
         else:
