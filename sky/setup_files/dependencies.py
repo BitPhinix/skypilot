@@ -232,6 +232,7 @@ cloud_dependencies: Dict[str, List[str]] = {
         # See https://github.com/aio-libs/aiodns/issues/214
         'pycares<5',
     ],
+    'deepinfra': [],  # DeepInfra REST API uses requests, already a core dep.
     'fluidstack': [],  # No dependencies needed for fluidstack
     'cudo': ['cudo-compute>=0.1.10'],
     'paperspace': [],  # No dependencies needed for paperspace

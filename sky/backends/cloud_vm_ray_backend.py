@@ -341,6 +341,7 @@ def _get_cluster_config_template(cloud):
         clouds.PrimeIntellect: 'primeintellect-ray.yml.j2',
         clouds.DO: 'do-ray.yml.j2',
         clouds.RunPod: 'runpod-ray.yml.j2',
+        clouds.DeepInfra: 'deepinfra-ray.yml.j2',
         clouds.Kubernetes: 'kubernetes-ray.yml.j2',
         clouds.SSH: 'kubernetes-ray.yml.j2',
         clouds.Shadeform: 'shadeform-ray.yml.j2',
@@ -1814,9 +1815,11 @@ class RetryingVmProvisioner(object):
                     cloud_user = to_provision.cloud.get_active_user_identity()
 
                 requested_features = self._requested_features.copy()
-                # Skip stop feature for Kubernetes and RunPod controllers.
-                if (isinstance(to_provision.cloud,
-                               (clouds.Kubernetes, clouds.RunPod)) and
+                # Skip stop feature for Kubernetes, RunPod, and DeepInfra
+                # controllers.
+                if (isinstance(
+                        to_provision.cloud,
+                    (clouds.Kubernetes, clouds.RunPod, clouds.DeepInfra)) and
                         controller_utils.Controllers.from_name(cluster_name)
                         is not None):
                     # If autostop is disabled in config, the feature may not be
@@ -5628,9 +5631,11 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
         # The core.autostop() function should have already checked that the
         # cloud and resources support requested autostop.
         if idle_minutes_to_autostop is not None:
-            # Skip auto-stop for Kubernetes and RunPod clusters.
-            if (isinstance(handle.launched_resources.cloud,
-                           (clouds.Kubernetes, clouds.RunPod)) and not down and
+            # Skip auto-stop for Kubernetes, RunPod, and DeepInfra clusters.
+            if (isinstance(
+                    handle.launched_resources.cloud,
+                (clouds.Kubernetes, clouds.RunPod, clouds.DeepInfra)) and
+                    not down and
                     idle_minutes_to_autostop >= 0):
                 # We should hit this code path only for the controllers on
                 # Kubernetes and RunPod clusters, because autostop() will

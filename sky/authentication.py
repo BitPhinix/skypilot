@@ -352,6 +352,18 @@ def setup_runpod_authentication(config: Dict[str, Any]) -> Dict[str, Any]:
     return configure_ssh_info(config)
 
 
+def setup_deepinfra_authentication(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Sets up SSH authentication for DeepInfra.
+
+    DeepInfra injects SSH public keys via cloud-init at container creation
+    time (see ``sky.provision.deepinfra.utils``), so we only need to make
+    sure a local key pair exists; the provisioner reads the public key out
+    of ``node_config['PublicKey']`` when launching.
+    """
+    auth_utils.get_or_generate_keys()
+    return configure_ssh_info(config)
+
+
 def setup_vast_authentication(config: Dict[str, Any]) -> Dict[str, Any]:
     """Sets up SSH authentication for Vast.
     - Generates a new SSH key pair if one does not exist.
