@@ -21,20 +21,62 @@ SSH_USER = 'ubuntu'
 
 
 def _cloud_init_user_data(public_key: str) -> str:
-    """Returns a cloud-config user_data blob that injects the SkyPilot key.
+    """Returns a cloud-config user_data blob.
 
-    DeepInfra runs cloud-init inside the container, so we use the standard
-    ``users`` directive to add ``ubuntu``'s authorized key. ``sudo`` is granted
-    without a password to match SkyPilot's assumptions on other Linux clouds.
+    Responsibilities:
+
+    1. ``bootcmd`` installs ``rsync`` and the tools SkyPilot's setup needs
+       during cloud-init's INIT stage. INIT completes before the CONFIG
+       stage's ``users`` module registers the SSH key, so by the time
+       SkyPilot can SSH in, rsync is on PATH. The DeepInfra base image
+       (``di-cont-ubuntu-torch``) ships without rsync.
+    2. ``users`` adds ``ubuntu``'s authorized key. ``sudo`` is granted
+       without a password to match SkyPilot's assumptions on other Linux
+       clouds.
+    3. ``write_files`` drops a hardened sshd snippet (password auth off,
+       root login off, agent forwarding off).
+    4. ``runcmd`` installs an iptables ruleset that drops all inbound
+       traffic except SSH. DeepInfra exposes the container on a public IP
+       with no provider-managed firewall, and SkyPilot's Ray processes
+       bind to ``0.0.0.0`` — without these rules the Ray dashboard,
+       gRPC, and Redis ports would be reachable from the open internet.
+       Inter-cluster comms go over SSH (DeepInfra is single-node anyway),
+       so port 22 is the only inbound opening we need.
     """
     return textwrap.dedent(f"""\
         #cloud-config
+        bootcmd:
+          - DEBIAN_FRONTEND=noninteractive apt-get update -y || true
+          - DEBIAN_FRONTEND=noninteractive apt-get install -y rsync curl patch ca-certificates iptables || true
         users:
           - name: {SSH_USER}
             shell: /bin/bash
             sudo: 'ALL=(ALL) NOPASSWD:ALL'
             ssh_authorized_keys:
               - {public_key}
+        write_files:
+          - path: /etc/ssh/sshd_config.d/99-skypilot-deepinfra.conf
+            permissions: '0644'
+            content: |
+              PasswordAuthentication no
+              PermitRootLogin no
+              MaxAuthTries 3
+              LoginGraceTime 30
+              X11Forwarding no
+              AllowAgentForwarding no
+        runcmd:
+          - |
+            if command -v iptables >/dev/null && iptables -L INPUT >/dev/null 2>&1; then
+              iptables -F INPUT
+              iptables -A INPUT -i lo -j ACCEPT
+              iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+              iptables -A INPUT -p tcp --dport 22 -j ACCEPT
+              iptables -P INPUT DROP
+              echo "skypilot-deepinfra: iptables hardening applied"
+            else
+              echo "skypilot-deepinfra: iptables unavailable in this container; firewall NOT applied" >&2
+            fi
+          - kill -HUP "$(pidof sshd)" || service ssh reload || true
         """)
 
 
